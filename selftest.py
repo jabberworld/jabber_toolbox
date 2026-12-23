@@ -462,8 +462,8 @@ async def main():
           not SSLCheck._check_hostname(cert_exact, 'baz.bar'))
 
     # --- piwigo plugin -------------------------------------------------------
-    from plugins.piwigo import (Piwigo, _default_filename, _clean_filename,
-                                _multipart, _PiwigoSession)
+    from plugins.piwigo import (Piwigo, PiwigoError, _default_filename,
+                                _clean_filename, _multipart, _PiwigoSession)
     pw = Piwigo()
     pw_jid = 'piwigo@example.com'
     pw_ctx = {'from': slixmpp.JID(pw_jid + '/res')}
@@ -486,9 +486,6 @@ async def main():
                 from plugins.piwigo import PiwigoError
                 raise PiwigoError('invalid credentials')
         def fetch_albums(self, user, pw_pass):
-            if self.fail_login:
-                from plugins.piwigo import PiwigoError
-                raise PiwigoError('invalid credentials')
             return [('1', 'Travel', 0), ('2', 'Travel / France', 1),
                     ('3', 'Home', 0)]
         def upload_from_url(self, url, filename, category, user, pw_pass):
@@ -565,6 +562,54 @@ async def main():
           and b'Content-Disposition: form-data; name="method"\r\n\r\n'
               b'pwg.images.addSimple\r\n' in req_data,
           (req_type, req_data[:200]))
+
+    calls = []
+    up = _PiwigoSession('https://gallery.example')
+    up.login = lambda user, pw: calls.append(('login', user, pw))
+    def _fake_download(url):
+        calls.append(('download', url))
+        return b'IMAGEBYTES'
+    up._download = _fake_download
+    def _fake_call(method, fields=None, files=None, timeout=None):
+        calls.append((method, dict(fields or {}), files, timeout))
+        if method == 'pwg.session.getStatus':
+            return {'pwg_token': 'TOK123'}
+        if method == 'pwg.images.addSimple':
+            return {'image_id': 42,
+                    'url': 'https://gallery.example/picture.php?id=42'}
+        if method == 'pwg.images.uploadCompleted':
+            return {'moved_from_lounge': 1}
+        return {}
+    up._call = _fake_call
+    image_id, link = up.upload_from_url(
+        'https://up.example.com/x.jpg', 'x.jpg', '7', 'admin', 'secret')
+    names = [c[0] for c in calls]
+    check('piwigo upload flushes lounge via uploadCompleted',
+          names == ['login', 'pwg.session.getStatus', 'download',
+                    'pwg.images.addSimple', 'pwg.images.uploadCompleted']
+          and image_id == 42
+          and link == 'https://gallery.example/picture.php?id=42',
+          calls)
+    add_call = calls[3]
+    done_call = calls[4]
+    check('piwigo uploadCompleted carries token/image/category',
+          add_call[1].get('category') == '7'
+          and add_call[2]['image'][1] == b'IMAGEBYTES'
+          and done_call[1] == {'image_id': '42', 'category_id': '7',
+                               'pwg_token': 'TOK123'}
+          and done_call[3] == 120.0,
+          (add_call, done_call))
+
+    before_bad = len(calls)
+    try:
+        up.upload_from_url('https://up.example.com/x.jpg', 'x.jpg', None,
+                           'admin', 'secret')
+        no_album = ''
+    except PiwigoError as exc:
+        no_album = str(exc)
+    check('piwigo session upload rejects missing album',
+          'альбом' in no_album.lower() and len(calls) == before_bad,
+          no_album)
 
     out = await pw.handle('help', pw_ctx)
     check('piwigo help shows reg before registration',
@@ -645,6 +690,10 @@ async def main():
     out = await pw.handle('https://up.example.com/f/photo.jpg', pw_ctx)
     check('piwigo upload menu with default filename',
           'photo.jpg' in out and 'Сохранить' in out, out)
+    out = await pw.handle('3', pw_ctx)
+    check('piwigo upload requires album selection',
+          'альбом' in out.lower() and 'Сохранить' in out
+          and pw.state[pw_jid]['mode'] == 'menu', out)
 
     out = await pw.handle('1', pw_ctx)
     out = await pw.handle('renamed.png', pw_ctx)
@@ -675,6 +724,8 @@ async def main():
 
     pw._make_session = lambda host: _FakePiwigo(host, fail_login=True)
     out = await pw.handle('https://up.example.com/f/photo.jpg', pw_ctx)
+    await pw.handle('2', pw_ctx)
+    out = await pw.handle('1', pw_ctx)
     out = await pw.handle('3', pw_ctx)
     check('piwigo upload reports failure and keeps menu',
           'Ошибка загрузки' in out

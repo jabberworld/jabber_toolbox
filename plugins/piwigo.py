@@ -188,18 +188,31 @@ class _PiwigoSession:
         return _flatten_categories(items)
 
     def upload_from_url(self, url, filename, category, username, password):
+        if not category:
+            raise PiwigoError('Не выбран альбом.')
         self.login(username, password)
+        status = self._call('pwg.session.getStatus')
+        token = status.get('pwg_token') if isinstance(status, dict) else None
+        if not token:
+            raise PiwigoError('Piwigo: не получен pwg_token.')
         data = self._download(url)
         fields = {'name': filename} if filename else {}
-        if category:
-            fields['category'] = str(category)
+        fields['category'] = str(category)
         mime = mimetypes.guess_type(filename or '')[0] \
             or 'application/octet-stream'
         res = self._call('pwg.images.addSimple', fields,
                          {'image': (filename or 'image', data, mime)},
                          timeout=UPLOAD_TIMEOUT)
         res = res if isinstance(res, dict) else {}
-        return res.get('image_id'), res.get('url')
+        image_id = res.get('image_id')
+        if image_id is None:
+            raise PiwigoError('Piwigo: не получен image_id.')
+        self._call('pwg.images.uploadCompleted',
+                   {'image_id': str(image_id),
+                    'category_id': str(category),
+                    'pwg_token': token},
+                   timeout=UPLOAD_TIMEOUT)
+        return image_id, res.get('url')
 
 
 class Piwigo(Bot):
@@ -459,6 +472,11 @@ class Piwigo(Bot):
         if lowered in ('2', 'альбом', 'album'):
             return self._pick_album(jid, st)
         if lowered in ('3', 'save', 'сохранить'):
+            if not st.get('album_id'):
+                form = self._fmt_upload(st)
+                return Reply('Сначала выберите альбом (пункт 2), чтобы '
+                             'изображение попало в галерею.\n' + form,
+                             form.responses)
             st['mode'] = 'saving'
             return self._do_upload(jid, st)
         return self._fmt_upload(st)

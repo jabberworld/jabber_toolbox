@@ -1508,18 +1508,33 @@ CREATE TABLE IF NOT EXISTS accounts (
 1. Имя файла по умолчанию — `_default_filename(url)`: `basename` пути URL,
    `unquote`, затем `_clean_filename`.
 2. Меню: `1. Имя файла`, `2. Альбом`, `3. Сохранить`, `0. Отмена`.
+   Альбом обязателен: без выбранного альбома `3. Сохранить` не запускает
+   загрузку, а возвращает подсказку выбрать альбом и меню (иначе Piwigo создал
+   бы фото без категории).
    - `_clean_filename` схлопывает пробелы, заменяет управляющие и
      `" < > | : * ?` на `_`, отбрасывает каталоги и ограничивает длину
      (`MAX_NAME_LEN = 180`, сохраняя расширение).
    - `2` — `pwg.categories.getList` (`recursive=1`, `full_name=1`), плоский
      список `_flatten_categories` с отступами по глубине; пустой список —
      сообщение и возврат в меню.
-   - `3` — скачивание URL (`urllib`, `DOWNLOAD_TIMEOUT = 60`) и
-     `pwg.images.addSimple` (`UPLOAD_TIMEOUT = 120`). Ответ содержит
-     `image_id`/`url`; при отсутствии `url` формируется
-     `<host>/picture.php?id=<image_id>`.
+   - `3` — `_PiwigoSession.upload_from_url`:
+     - `pwg.session.login`;
+     - `pwg.session.getStatus` → `pwg_token` (нужен для `uploadCompleted`);
+     - скачивание URL (`_download`, `DOWNLOAD_TIMEOUT = 60`);
+     - `pwg.images.addSimple` (`UPLOAD_TIMEOUT = 120`) multipart-запросом:
+       текстовые поля + бинарные данные файла (`_multipart`, с CRLF и
+       закрывающим boundary);
+     - `pwg.images.uploadCompleted` (`UPLOAD_TIMEOUT = 120`) с
+       `image_id`, `category_id`, `pwg_token` — сразу применяет загрузку и
+       опустошает lounge Piwigo (по умолчанию `lounge_activate_threshold = 1`;
+       без этого фото лежит в lounge до `lounge_max_duration = 300` с, в
+       галерее не видно, а `picture.php` отвечает `access_denied`).
+     - Ответ `addSimple` содержит `image_id`/`url`; при отсутствии `url`
+       формируется `<host>/picture.php?id=<image_id>`.
 3. Сетевые операции выполняются в `asyncio.to_thread`, `_make_session(host)`
-   создаёт `_PiwigoSession` (cookie-jar, `User-Agent`).
+   создаёт `_PiwigoSession` (cookie-jar, `User-Agent`). Защита на уровне
+   сессии: `upload_from_url` без `category`/`image_id`/`pwg_token` поднимает
+   `PiwigoError`.
 4. Ошибки оборачиваются в `PiwigoError` и возвращаются текстом
    (`Ошибка загрузки: ...`); при неудаче состояние возвращается в меню.
 
