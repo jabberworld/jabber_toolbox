@@ -462,7 +462,8 @@ async def main():
           not SSLCheck._check_hostname(cert_exact, 'baz.bar'))
 
     # --- piwigo plugin -------------------------------------------------------
-    from plugins.piwigo import Piwigo, _default_filename, _clean_filename
+    from plugins.piwigo import (Piwigo, _default_filename, _clean_filename,
+                                _multipart, _PiwigoSession)
     pw = Piwigo()
     pw_jid = 'piwigo@example.com'
     pw_ctx = {'from': slixmpp.JID(pw_jid + '/res')}
@@ -504,6 +505,66 @@ async def main():
     check('piwigo clean filename strips path/specials',
           _clean_filename('../a:b?"<c>.png') == 'a_b___c_.png'
           and _clean_filename('') == '' and _clean_filename('  ') == '')
+
+    payload = b'\x89PNG\r\n\x1a\n\x00\xff\xfe-binary-data'
+    body, ctype = _multipart(
+        {'name': 'photo.png', 'category': '7'},
+        {'image': ('photo.png', payload, 'image/png')})
+    boundary = ctype.split('boundary=', 1)[1]
+    boundary_b = boundary.encode('ascii')
+    field_name = (b'Content-Disposition: form-data; name="name"\r\n\r\n'
+                  b'photo.png\r\n')
+    field_cat = (b'Content-Disposition: form-data; name="category"\r\n\r\n'
+                 b'7\r\n')
+    file_head = (b'Content-Disposition: form-data; name="image"; '
+                 b'filename="photo.png"\r\n'
+                 b'Content-Type: image/png\r\n\r\n')
+    check('piwigo multipart carries fields and binary file bytes',
+          ctype == 'multipart/form-data; boundary=%s' % boundary
+          and body.startswith(b'--' + boundary_b + b'\r\n')
+          and field_name in body and field_cat in body
+          and body.count(payload) == 1
+          and (file_head + payload + b'\r\n--' + boundary_b) in body
+          and body.endswith(b'--' + boundary_b + b'--\r\n'),
+          body[:200])
+
+    class _CaptureResp:
+        def __init__(self, raw):
+            self.raw = raw
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+        def read(self):
+            return self.raw
+
+    class _CaptureOpener:
+        def __init__(self):
+            self.req = None
+        def open(self, req, timeout=None):
+            self.req = req
+            return _CaptureResp(
+                b'{"stat":"ok","result":{"image_id":42,"url":"u"}}')
+
+    sess = _PiwigoSession('https://gallery.example')
+    cap = _CaptureOpener()
+    sess.opener = cap
+    result = sess._call(
+        'pwg.images.addSimple',
+        {'name': 'photo.png', 'category': '7'},
+        {'image': ('photo.png', payload, 'image/png')})
+    req_data = cap.req.data if cap.req is not None else b''
+    req_type = (cap.req.get_header('Content-type') or '') \
+        if cap.req is not None else ''
+    check('piwigo addSimple request carries multipart file bytes',
+          result == {'image_id': 42, 'url': 'u'}
+          and payload in req_data
+          and req_data.endswith(b'--\r\n')
+          and req_type.startswith(
+              'multipart/form-data; boundary=----JabberToolbox')
+          and b'Content-Disposition: form-data; name="method"\r\n\r\n'
+              b'pwg.images.addSimple\r\n' in req_data,
+          (req_type, req_data[:200]))
 
     out = await pw.handle('help', pw_ctx)
     check('piwigo help shows reg before registration',
@@ -1328,8 +1389,13 @@ async def main():
     out = await reminder.handle('1', ctx_r)
     out = await reminder.handle('2099', ctx_r)
     out = await reminder.handle('7', ctx_r)
+    row_fix = reminder.db.execute(
+        'SELECT remind_at, expires_at FROM reminders WHERE id=?',
+        (reminder.state[jid_r_bare]['id'],)).fetchone()
     check('fix_expires: expires auto-adjusted (picker)',
-          'Напомнить: 2099' in out and 'Хранится до: 2099' in out, out)
+          'Напомнить: 2099' in out
+          and row_fix[1] == row_fix[0] + 7 * 86400,
+          (out, row_fix))
 
     # --- fix_expires: remind_at after expires_at via relative ----------------
     out = await reminder.handle('4', ctx_r)

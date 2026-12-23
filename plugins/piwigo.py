@@ -48,20 +48,26 @@ def _load_json(raw):
 def _multipart(fields, files):
     import uuid
     boundary = '----JabberToolbox%s' % uuid.uuid4().hex
-    parts = []
+    chunks = []
     for key, value in fields.items():
-        parts.append('--%s\r\n'
-                     'Content-Disposition: form-data; name="%s"\r\n\r\n'
-                     '%s\r\n' % (boundary, key, value))
+        chunks.append(('--%s\r\n'
+                       'Content-Disposition: form-data; name="%s"\r\n\r\n'
+                       % (boundary, key)).encode('utf-8'))
+        chunks.append(str(value).encode('utf-8'))
+        chunks.append(b'\r\n')
     for key, (fname, data, ctype) in files.items():
-        parts.append('--%s\r\n'
-                     'Content-Disposition: form-data; name="%s"; '
-                     'filename="%s"\r\n'
-                     'Content-Type: %s\r\n\r\n'
-                     % (boundary, key, fname, ctype))
-    body = ''.join(parts).encode('utf-8')
-    body += ('--%s--\r\n' % boundary).encode('utf-8')
-    return body, 'multipart/form-data; boundary=%s' % boundary
+        safe_name = _clean_filename(fname) or 'image'
+        chunks.append(('--%s\r\n'
+                       'Content-Disposition: form-data; name="%s"; '
+                       'filename="%s"\r\n'
+                       'Content-Type: %s\r\n\r\n'
+                       % (boundary, key, safe_name, ctype)).encode('utf-8'))
+        if isinstance(data, str):
+            data = data.encode('utf-8')
+        chunks.append(bytes(data))
+        chunks.append(b'\r\n')
+    chunks.append(('--%s--\r\n' % boundary).encode('utf-8'))
+    return b''.join(chunks), 'multipart/form-data; boundary=%s' % boundary
 
 
 def _clean_filename(text):
