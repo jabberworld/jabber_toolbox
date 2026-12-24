@@ -8,7 +8,7 @@ import sqlite3
 import urllib.parse
 import urllib.request
 
-from plugins import Bot, BASE_DIR, Reply, numbered
+from plugins import Bot, BASE_DIR, Reply, bold_spans, numbered
 
 USER_AGENT = ('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
               '(KHTML, like Gecko) Chrome/139.0 Safari/537.36 JabberToolbox')
@@ -76,6 +76,7 @@ class Shorty(Bot):
     NAME = 'shorty'
     QUICK_RESPONSES = True
     QUICK_LANG = 'en'
+    HELP_BOLD = ('conf',)
     DESCRIPTION = ('URL shortener. Send a link to shorten it or send '
                    '"conf" to choose a shortening engine.')
     HELP = ('Shorty bot - link shortener.\n'
@@ -103,7 +104,8 @@ class Shorty(Bot):
         return DEFAULT_ENGINE
 
     def help_reply(self, jid):
-        return Reply(self.HELP, (('conf', 'conf'), ('help', 'help')))
+        return Reply(self.HELP, (('conf', 'conf'), ('help', 'help')),
+                     bold_spans(self.HELP, self.HELP_BOLD))
 
     async def handle(self, text, ctx):
         jid = ctx['from'].bare
@@ -143,7 +145,7 @@ class Shorty(Bot):
         if url is None and _DOMAIN_RE.match(body):
             url = 'https://' + body
         if url is None:
-            return self.HELP
+            return self.help_reply(jid)
 
         engine_key = self.get_engine(jid)
         engine = ENGINES.get(engine_key)

@@ -6,7 +6,7 @@ import sqlite3
 import time
 from datetime import datetime, timezone, timedelta
 
-from plugins import Bot, BASE_DIR, QUICK_MAX_ITEMS, Reply, numbered
+from plugins import Bot, BASE_DIR, QUICK_MAX_ITEMS, Reply, bold_spans, numbered
 
 TITLE_MAX = 100
 
@@ -68,6 +68,7 @@ UNIT_KEYS = ('minute', 'hour', 'day', 'week', 'month', 'year')
 class Reminder(Bot):
     NAME = 'reminder'
     QUICK_RESPONSES = True
+    HELP_BOLD = ('list', 'arch', 'srch', 'help', '?')
     DESCRIPTION = ('Timed reminders. Send any text to save it as a '
                    'reminder, "list" to see your reminders, '
                    '"arch" for delivered ones.')
@@ -111,7 +112,8 @@ class Reminder(Bot):
         self.last_search = {}
 
     def help_reply(self, jid):
-        return Reply(self.HELP, HELP_RESPONSES)
+        return Reply(self.HELP, HELP_RESPONSES,
+                     bold_spans(self.HELP, self.HELP_BOLD))
 
     async def handle(self, text, ctx):
         jid = ctx['from'].bare

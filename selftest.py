@@ -97,6 +97,12 @@ async def main():
     check('no quick-response feature on non-dialog bot',
           'urn:xmpp:tmp:quick-response' not in ping_info['features'],
           ping_info['features'])
+    check('markup feature on dialog bot',
+          plugins_mod.MARKUP_NS in note_info['features'],
+          note_info['features'])
+    check('no markup feature on non-dialog bot',
+          plugins_mod.MARKUP_NS not in ping_info['features'],
+          ping_info['features'])
 
     ver = xmpp['xep_0092']
     check('version responder',
@@ -749,8 +755,8 @@ async def main():
     pw.db.execute('DELETE FROM accounts WHERE jid=?', (pw_jid,))
 
     # --- XEP-0439 quick responses -----------------------------------------
-    from plugins import (Reply, QUICK_MAX_ITEMS, quick_label,
-                         resolve_responses)
+    from plugins import (MARKUP_NS, Reply, QUICK_MAX_ITEMS, bold_spans,
+                         quick_label, resolve_responses)
 
     def labels(out, lang='ru'):
         return [label for _, label in resolve_responses(
@@ -888,6 +894,80 @@ async def main():
     rb.db.execute('DELETE FROM reminders WHERE owner=?', (qr_jid,))
     nb.state.clear()
     rb.state.clear()
+
+    # --- XEP-0394 message markup ------------------------------------------
+    markup_probe = Reply('abc', (), [(0, 1, 'strong')])
+    check('reply markup metadata is str-compatible',
+          markup_probe == 'abc'
+          and markup_probe.markup == [(0, 1, 'strong')])
+
+    invalid_probe = slixmpp.stanza.Message(xml=None, stream=xmpp)
+    invalid_probe['to'] = 'probe@example.com'
+    xmpp._add_markup(invalid_probe, Reply(
+        'abcd', (), [(-1, 2, 'strong'), (0, 4, 'strong'),
+                     (2, 4, 'strong'), (1, 1, 'strong'),
+                     (0, 1, 'emph')]))
+    invalid_xml = str(invalid_probe)
+    check('markup skips invalid, overlapping and unknown spans',
+          invalid_xml.count('<span ') == 1
+          and 'start="0" end="4"' in invalid_xml
+          and invalid_xml.count('<strong') == 1,
+          invalid_xml)
+
+    sample = 'add address added; add\nold golden old\nhelp / ?'
+    spans = bold_spans(sample, ('add', 'old', 'help', '?'))
+    marked = [sample[s:e] for s, e, _ in spans]
+    check('markup bold_spans matches whole command words only',
+          marked == ['add', 'add', 'old', 'old', 'help', '?']
+          and all(style == 'strong' for _, _, style in spans)
+          and all(a[1] <= b[0] for a, b in zip(spans, spans[1:])),
+          (marked, spans))
+    uni = 'Заметка list — ок'
+    uni_spans = bold_spans(uni, ('list',))
+    check('markup bold_spans offsets are unicode code points',
+          len(uni_spans) == 1
+          and uni[uni_spans[0][0]:uni_spans[0][1]] == 'list', uni_spans)
+
+    note_help = nb.help_reply(qr_jid)
+    note_marked = [str(note_help)[s:e] for s, e, _ in note_help.markup]
+    check('note help bolds command words only',
+          note_marked == ['list', 'srch', 'title', 'add', 'del', 'old',
+                          'help', '?', 'old'], note_marked)
+
+    rem_help = rb.help_reply(qr_jid)
+    check('reminder help bolds command words only',
+          [str(rem_help)[s:e] for s, e, _ in rem_help.markup]
+          == ['list', 'arch', 'srch', 'help', '?'], rem_help.markup)
+
+    short_help = sb.help_reply(qr_jid)
+    check('shorty help bolds conf only',
+          [str(short_help)[s:e] for s, e, _ in short_help.markup]
+          == ['conf'], short_help.markup)
+    out = await sb.handle('bad url with spaces', qr_ctx)
+    check('shorty invalid input help carries markup',
+          getattr(out, 'markup', None)
+          and [str(out)[s:e] for s, e, _ in out.markup] == ['conf'], out)
+
+    pm_jid = 'markup-piwigo@example.com'
+    pw.db.execute('DELETE FROM accounts WHERE jid=?', (pm_jid,))
+    reg_help = pw.help_reply(pm_jid)
+    check('piwigo help bolds reg before account',
+          [str(reg_help)[s:e] for s, e, _ in reg_help.markup]
+          == ['reg', 'help', '?'], reg_help.markup)
+    pw.db.execute(
+        'INSERT OR REPLACE INTO accounts (jid, host, user, pass) '
+        'VALUES (?,?,?,?)',
+        (pm_jid, 'https://gallery.example.com', 'admin', 'secret'))
+    unreg_help = pw.help_reply(pm_jid)
+    check('piwigo help bolds unreg after account',
+          [str(unreg_help)[s:e] for s, e, _ in unreg_help.markup]
+          == ['unreg', 'help', '?'], unreg_help.markup)
+    pw.db.execute('DELETE FROM accounts WHERE jid=?', (pm_jid,))
+
+    ping_help = xmpp.bots['ping'].help_reply(qr_jid)
+    check('usage bots keep plain help without markup',
+          getattr(ping_help, 'markup', None) is None
+          and '-4' in ping_help, ping_help[:80])
 
     # --- ad-hoc commands ---------------------------------------------------
     sent = []
@@ -1100,11 +1180,32 @@ async def main():
           and '<body>' in reply_xml,
           reply_xml[:400])
 
+    def _local(tag):
+        return tag.rsplit('}', 1)[-1]
+
+    parsed_reply = ET.fromstring(reply_xml)
+    body_el = next(el for el in parsed_reply.iter()
+                   if _local(el.tag) == 'body')
+    body_text = body_el.text or ''
+    span_els = [el for el in parsed_reply.iter()
+                if _local(el.tag) == 'span']
+    strong_els = [el for el in parsed_reply.iter()
+                  if _local(el.tag) == 'strong']
+    markup_slices = [body_text[int(s.get('start')):int(s.get('end'))]
+                     for s in span_els]
+    check('transport attaches XEP-0394 markup',
+          '<markup xmlns="urn:xmpp:markup:0"' in reply_xml
+          and len(strong_els) == len(span_els)
+          and markup_slices == ['list', 'srch', 'title', 'add', 'del',
+                                'old', 'help', '?', 'old'],
+          (markup_slices, reply_xml[:300]))
+
     before = len(bot_sent)
     await xmpp._on_message(make_msg('note@service2.ets.jabberworld.info'))
     check('empty input help carries quick responses',
           len(bot_sent) == before + 1
-          and '<response xmlns="urn:xmpp:tmp:quick-response"' in bot_sent[-1],
+          and '<response xmlns="urn:xmpp:tmp:quick-response"' in bot_sent[-1]
+          and '<markup xmlns="urn:xmpp:markup:0"' in bot_sent[-1],
           bot_sent[-1][:300])
 
     probe = slixmpp.stanza.Message(xml=None, stream=xmpp)
@@ -1122,7 +1223,8 @@ async def main():
     await xmpp._on_message(make_msg(
         'ping@service2.ets.jabberworld.info', '!!!'))
     check('no quick responses for non-dialog bot',
-          'urn:xmpp:tmp:quick-response' not in bot_sent[-1],
+          'urn:xmpp:tmp:quick-response' not in bot_sent[-1]
+          and 'urn:xmpp:markup:0' not in bot_sent[-1],
           bot_sent[-1][:200])
 
     # --- shorty config flow (no network) ----------------------------------

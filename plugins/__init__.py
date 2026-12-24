@@ -28,6 +28,9 @@ TITLE_DEFAULT_LEN = 20
 # XEP-0439 Quick Response namespace.
 QUICK_RESPONSE_NS = 'urn:xmpp:tmp:quick-response'
 
+# XEP-0394 Message Markup namespace.
+MARKUP_NS = 'urn:xmpp:markup:0'
+
 # Maximum number of numbered entries rendered as quick-response buttons.
 QUICK_MAX_ITEMS = 10
 
@@ -146,16 +149,20 @@ async def check_tcp(host, port, family=socket.AF_UNSPEC, timeout=5.0):
 
 
 class Reply(str):
-    """Reply text that may carry XEP-0439 quick responses.
+    """Reply text that may carry XEP-0439 quick responses and XEP-0394
+    message markup.
 
     Subclasses :class:`str` so existing code that treats a bot reply as
     plain text keeps working unchanged.  ``responses`` is a list of
-    ``(value, label)`` tuples rendered as ``<response/>`` elements.
+    ``(value, label)`` tuples rendered as ``<response/>`` elements and
+    ``markup`` is a list of ``(start, end, style)`` spans rendered inside
+    ``<markup xmlns="urn:xmpp:markup:0"/>``.
     """
 
-    def __new__(cls, body, responses=()):
+    def __new__(cls, body, responses=(), markup=()):
         obj = super().__new__(cls, body)
         obj.responses = list(responses)
+        obj.markup = list(markup)
         return obj
 
 
@@ -194,12 +201,25 @@ def resolve_responses(responses, lang='ru'):
     return result
 
 
+def bold_spans(text, tokens):
+    """Return non-overlapping XEP-0394 strong spans for whole-word *tokens*."""
+    tokens = sorted({str(token) for token in tokens if token},
+                    key=len, reverse=True)
+    if not tokens:
+        return []
+    pattern = '|'.join(r'(?<!\w)%s(?!\w)' % re.escape(token)
+                       for token in tokens)
+    return [(match.start(), match.end(), 'strong')
+            for match in re.finditer(pattern, text)]
+
+
 class Bot:
     """Base class for all Toolbox bots."""
 
     NAME = ''          # local part of the bot JID and its nick
     DESCRIPTION = ''   # short description (vCard, service lists)
     HELP = ''          # usage hint sent on empty input
+    HELP_BOLD = ()     # command words highlighted in HELP (XEP-0394)
     QUICK_RESPONSES = False  # emits XEP-0439 <response/> buttons
     QUICK_LANG = 'ru'  # label language for quick responses
 
@@ -211,7 +231,10 @@ class Bot:
         return self.NAME
 
     def help_reply(self, jid):
-        """Return the help text (optionally a :class:`Reply` with buttons)."""
+        """Return the help text (optionally a :class:`Reply`)."""
+        spans = bold_spans(self.HELP, self.HELP_BOLD)
+        if spans:
+            return Reply(self.HELP, (), spans)
         return self.HELP
 
     async def handle(self, text, ctx):

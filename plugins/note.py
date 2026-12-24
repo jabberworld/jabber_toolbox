@@ -5,7 +5,7 @@ import sqlite3
 import time
 from datetime import datetime, timezone, timedelta
 
-from plugins import Bot, BASE_DIR, QUICK_MAX_ITEMS, Reply
+from plugins import Bot, BASE_DIR, QUICK_MAX_ITEMS, Reply, bold_spans
 
 TITLE_MAX = 100
 
@@ -55,6 +55,7 @@ CANCEL = ('0', 'отмена', 'cancel')
 class Note(Bot):
     NAME = 'note'
     QUICK_RESPONSES = True
+    HELP_BOLD = ('list', 'srch', 'title', 'add', 'del', 'old', 'help', '?')
     DESCRIPTION = ('Personal notes. Send any text to save it as a note, '
                    '"list" to see your notes.')
     HELP = ('Note bot - личные заметки.\n'
@@ -87,7 +88,8 @@ class Note(Bot):
         self.state = {}
 
     def help_reply(self, jid):
-        return Reply(self.HELP, HELP_RESPONSES)
+        return Reply(self.HELP, HELP_RESPONSES,
+                     bold_spans(self.HELP, self.HELP_BOLD))
 
     async def handle(self, text, ctx):
         jid = ctx['from'].bare

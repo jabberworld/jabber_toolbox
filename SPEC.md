@@ -199,7 +199,8 @@ for bot in load_plugins(os.path.join(BASE_DIR, 'plugins')):
   - `vcard-temp`
   - `urn:xmpp:time`
   - `urn:xmpp:receipts`
-  - `urn:xmpp:tmp:quick-response`
+  - `urn:xmpp:tmp:quick-response` (при `QUICK_RESPONSES = True`)
+  - `urn:xmpp:markup:0` (при непустом `HELP_BOLD`)
   - `http://jabber.org/protocol/chatstates`
 - item к корню: `disco.add_item(jid=bot.jid, name=..., ijid=root)` — так боты
   перечисляются в `disco#items` корня.
@@ -331,7 +332,8 @@ Run one of my ad-hoc commands to add a bot to your roster, or add a bot JID dire
 #### Шаг 3. Обработка
 
 1. Если исходное `body` пусто — `out = bot.help_reply(<bare JID>)`
-   (по умолчанию `HELP`, у диалоговых ботов — `Reply` с кнопками XEP-0439).
+   (по умолчанию `HELP`, у диалоговых ботов — `Reply` с кнопками XEP-0439
+   и разметкой XEP-0394).
 2. Иначе:
    - `_ack_receipt(bot, msg)` — если в сообщении был `request_receipt`, бот
      отправляет подтверждение (см. 4.10);
@@ -345,6 +347,8 @@ Run one of my ad-hoc commands to add a bot to your roster, or add a bot JID dire
    - `body = out if out else bot.HELP`;
    - `_add_quick(reply, out)` — добавляет `<response/>` из `out.responses`
      (XEP-0439, см. 6.6);
+   - `_add_markup(reply, out)` — добавляет `<markup/>` из `out.markup`
+     (XEP-0394, см. 6.7);
    - `chat_state='active'`;
    - `request_receipt=True`;
    - отправка `reply.send()`.
@@ -577,6 +581,43 @@ class Bot:
 
 Статус XEP — Deferred (экспериментальный); поддержка реализована как
 необязательное расширение и не влияет на клиентов без XEP-0439.
+
+### 6.7 Разметка справки (XEP-0394)
+
+В справках диалоговых ботов ключевые словесные команды выделяются жирным
+согласно XEP-0394 (namespace `urn:xmpp:markup:0`, статус Experimental,
+версия 0.3.0 с элементом `<strong/>`). Текст `<body>` при этом не меняется.
+
+- `plugins.Reply` расширен полем `markup` — список троек
+  `(start, end, style)`; `start`/`end` — смещения в Unicode code points
+  текста `<body>`, `style='strong'`.
+- `plugins.bold_spans(text, tokens)` — находит целые вхождения токенов
+  (`(?<!\w)…(?!\w)`, длинные токены в приоритете) и возвращает
+  непересекающиеся спаны; числа и плейсхолдеры не размечаются.
+- `Bot.HELP_BOLD` — кортеж ключевых слов для справки бота. Базовый
+  `Bot.help_reply(jid)` оборачивает `HELP` в `Reply` только если есть спаны
+  (иначе возвращает прежнюю строку). Диалоговые боты передают в `Reply`
+  одновременно `responses` (XEP-0439) и `markup`; для piwigo спаны
+  считаются по актуальному тексту (`reg` без учётной записи, `unreg` с ней).
+- Наборы токенов:
+  - `note`: `list`, `srch`, `title`, `add`, `del`, `old`, `help`, `?`;
+  - `reminder`: `list`, `arch`, `srch`, `help`, `?`;
+  - `shorty`: `conf`;
+  - `piwigo`: `reg`, `unreg`, `help`, `?`.
+  Usage-боты (`isdown`, `ping`, `port`, `sslcheck`, `whois`, `whoip`)
+  остаются без разметки.
+- `shorty` при невалидной ссылке тоже возвращает `help_reply(jid)`,
+  поэтому справка с разметкой отдаётся и в fallback.
+- Ядро (`Toolbox._add_markup(reply, out)`) проверяет границы и сортирует
+  спаны, пропускает перекрытия (XEP требует непересечения), формирует
+  `<markup xmlns="urn:xmpp:markup:0"><span start="N" end="M"><strong/></span>…</markup>`;
+  при отсутствии валидных спанов элемент не добавляется. Разметка
+  отправляется только вместе с `<body>`.
+- `urn:xmpp:markup:0` объявляется в disco#info ботов с непустым
+  `HELP_BOLD`.
+
+Статус XEP — Experimental; размечается только справка (не меню и не ответы
+с результатами), клиенты без поддержки XEP-0394 просто увидят обычный текст.
 
 ---
 
@@ -1600,6 +1641,10 @@ TitleDefaultLength = 20
     (ru/en, числа, fallback), наборов кнопок help и меню, приёма
     семантических токенов, лимита `QUICK_MAX_ITEMS = 10` и прикрепления
     `<response/>` ядром;
+  - XEP-0394 — проверка `bold_spans` (границы слов, кириллица/offsets,
+    непересечение), наборов `HELP_BOLD` и `markup` в `help_reply`, отсутствия
+    разметки у usage-ботов, disco-фичи и прикрепления `<markup/>` с
+    валидацией границ ядром;
   - `_fake_iq(iqtype, ns, to=None)` — строит слэк IQ для проверки
     version/uptime/vCard.
 - В конце: если `FAILED` — вывод списка и `sys.exit(1)`, иначе

@@ -11,7 +11,8 @@ import sqlite3
 import urllib.parse
 import urllib.request
 
-from plugins import Bot, BASE_DIR, valid_host, Reply, numbered
+from plugins import (Bot, BASE_DIR, valid_host, Reply, bold_spans,
+                     numbered)
 
 USER_AGENT = ('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
               '(KHTML, like Gecko) Chrome/139.0 Safari/537.36 JabberToolbox')
@@ -218,6 +219,7 @@ class _PiwigoSession:
 class Piwigo(Bot):
     NAME = 'piwigo'
     QUICK_RESPONSES = True
+    HELP_BOLD = ('reg', 'unreg', 'help', '?')
     DESCRIPTION = ('Загрузка изображений в галерею Piwigo. '
                    'Отправьте ссылку на картинку (например, из HTTP '
                    'Upload) - бот предложит имя файла и альбом.')
@@ -265,7 +267,7 @@ class Piwigo(Bot):
                 'Команды:\n'
                 '%s'
                 '  help / ?  эта справка' % reg_line)
-        return Reply(text, responses)
+        return Reply(text, responses, bold_spans(text, self.HELP_BOLD))
 
     def help_reply(self, jid):
         return self._help(jid)

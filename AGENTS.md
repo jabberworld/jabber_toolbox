@@ -73,12 +73,13 @@ class Bot:
     NAME = ''         # локальная часть JID и ник
     DESCRIPTION = ''  # краткое описание (vCard, списки сервисов)
     HELP = ''         # справка на пустой ввод
+    HELP_BOLD = ()    # ключевые слова для <strong/> в справке (XEP-0394)
 
     def __init__(self):
         self.jid = ''
 
     def help_reply(self, jid):
-        # ответ на пустой ввод/help; по умолчанию HELP, может быть Reply
+        # ответ на пустой ввод/help; по умолчанию HELP/Reply с разметкой
         return self.HELP
 
     async def handle(self, text, ctx):
@@ -87,10 +88,15 @@ class Bot:
 ```
 
 - `Reply(str)` — строка-ответ с необязательными `responses` (пары
-  `(value, label)`) для кнопок XEP-0439 (`urn:xmpp:tmp:quick-response`).
-  Ядро (`Toolbox._add_quick`) разрешает подписи через
-  `resolve_responses(..., bot.QUICK_LANG)` и добавляет `<response/>` к
-  исходящему сообщению; текст `<body>` не меняется.
+  `(value, label)`) для кнопок XEP-0439 (`urn:xmpp:tmp:quick-response`)
+  и `markup` (тройки `(start, end, 'strong')`) для XEP-0394
+  (`urn:xmpp:markup:0`). Ядро (`Toolbox._add_quick`) разрешает подписи
+  через `resolve_responses(..., bot.QUICK_LANG)` и добавляет `<response/>`
+  к исходящему сообщению; `Toolbox._add_markup` добавляет `<markup/>`
+  с валидацией границ/непересечения; текст `<body>` не меняется.
+- `bold_spans(text, tokens)` — непересекающиеся спаны целых слов (offset в
+  Unicode code points); `Bot.HELP_BOLD` — список команд, выделяемых жирным
+  в справке диалоговых ботов.
 - `QUICK_LABELS` / `quick_label(token, lang)` — централизованный маппинг
   «токен → короткая подпись» (ru/en). Подпись не зависит от меню; числа
   остаются числами.
@@ -137,6 +143,7 @@ class Bot:
 7. Ошибка бота ловится; ответ — `Internal error: <...>`.
 8. Отправляется reply: body = результат (или `bot.HELP` при пустом),
    `_add_quick` добавляет `<response/>` из `out.responses` (XEP-0439),
+   `_add_markup` добавляет `<markup/>` из `out.markup` (XEP-0394),
    chat state `active`, `request_receipt=True`.
 
 ### 5. Presence и статусы

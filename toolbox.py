@@ -159,6 +159,8 @@ class Toolbox(ComponentXMPP):
                         'http://jabber.org/protocol/chatstates')
             if getattr(bot, 'QUICK_RESPONSES', False):
                 features += (plugins_mod.QUICK_RESPONSE_NS,)
+            if getattr(bot, 'HELP_BOLD', ()):
+                features += (plugins_mod.MARKUP_NS,)
             for feature in features:
                 disco.add_feature(feature, jid=bot.jid)
             disco.add_item(jid=bot.jid, name=name, ijid=root)
@@ -410,6 +412,34 @@ class Toolbox(ComponentXMPP):
                 'label': label,
             }))
 
+    def _add_markup(self, reply, out):
+        """Attach XEP-0394 <markup/> elements from a bot reply."""
+        spans = getattr(out, 'markup', None)
+        if not spans:
+            return
+        body = str(out)
+        if not body:
+            return
+        styles = {'strong': 'strong', 'emphasis': 'emphasis',
+                  'code': 'code', 'deleted': 'deleted'}
+        markup = ET.Element('markup', {'xmlns': plugins_mod.MARKUP_NS})
+        prev_end = 0
+        for start, end, style in sorted(spans, key=lambda s: (s[0], s[1])):
+            start = int(start)
+            end = int(end)
+            tag = styles.get(style)
+            if tag is None or start < prev_end or start < 0 \
+                    or end <= start or end > len(body):
+                continue
+            prev_end = end
+            span = ET.SubElement(markup, 'span', {
+                'start': str(start),
+                'end': str(end),
+            })
+            ET.SubElement(span, tag)
+        if len(markup):
+            reply.xml.append(markup)
+
     async def _on_message(self, msg):
         if msg['type'] in ('groupchat', 'error'):
             return
@@ -452,6 +482,7 @@ class Toolbox(ComponentXMPP):
         reply = msg.reply()
         reply['body'] = out or bot.HELP
         self._add_quick(reply, out, bot)
+        self._add_markup(reply, out)
         reply['chat_state'] = 'active'
         reply['request_receipt'] = True
         reply.send()
