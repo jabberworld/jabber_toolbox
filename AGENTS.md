@@ -20,8 +20,10 @@ python3 selftest.py               # автономные тесты (без XMPP
 
 Конфиг читается из `config.ini`: секция `[server]` (`JID`, `Host`, `Port`, `Password`),
 секция `[settings]` (`Timezone` — смещение от UTC в часах, `TitleDefaultLength` — длина
-первой строки для автозаголовка). Значения из `[settings]` заносятся в глобальные
-константы модуля `plugins` (`TZ_OFFSET`, `TITLE_DEFAULT_LEN`), откуда их читают боты.
+первой строки для автозаголовка), необязательная секция `[piwigo]` (`DefaultAlbum` —
+альбом по умолчанию с путём через `/`, `DefaultTag` — теги через запятую).
+Значения заносятся в глобальные константы модуля `plugins` (`TZ_OFFSET`,
+`TITLE_DEFAULT_LEN`, `PIWIGO_DEFAULT_ALBUM`, `PIWIGO_DEFAULT_TAG`).
 
 ---
 

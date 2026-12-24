@@ -92,6 +92,43 @@ def _default_filename(url):
     return name
 
 
+def _parse_tags(raw):
+    tags = []
+    seen = set()
+    for part in str(raw or '').split(','):
+        tag = part.strip()
+        if tag.startswith('#'):
+            tag = tag.lstrip('#').strip()
+        if not tag:
+            continue
+        key = tag.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        tags.append(tag)
+    return tags
+
+
+def _split_album_path(path):
+    return [segment.strip() for segment in str(path or '').split('/')
+            if segment.strip()]
+
+
+def _album_key(name):
+    return ' '.join(str(name or '').split()).casefold()
+
+
+def _category_parent_id(node):
+    parent = node.get('id_uppercat')
+    if parent not in (None, '', 0, '0'):
+        return str(parent)
+    parts = [part for part in str(node.get('uppercats') or '').split(',')
+             if part]
+    if len(parts) > 1:
+        return parts[-2]
+    return None
+
+
 def _flatten_categories(items):
     out = []
     seen = set()
@@ -174,31 +211,84 @@ class _PiwigoSession:
         with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT) as resp:
             return resp.read()
 
-    def fetch_albums(self, username, password):
-        self.login(username, password)
-        res = self._call('pwg.categories.getList',
-                         {'recursive': '1', 'full_name': '1'})
-        if isinstance(res, dict) and 'categories' in res:
-            items = res['categories']
-        elif isinstance(res, dict):
-            items = res
-        elif isinstance(res, list):
-            items = res
-        else:
-            items = []
-        return _flatten_categories(items)
+    def _list_categories(self):
+        res = self._call('pwg.categories.getList', {'recursive': '1'})
+        items = res
+        if isinstance(items, dict) and 'categories' in items:
+            items = items['categories']
+        elif isinstance(items, dict):
+            items = list(items.values())
+        if not isinstance(items, list):
+            return []
+        return [node for node in items if isinstance(node, dict)]
 
-    def upload_from_url(self, url, filename, category, username, password):
-        if not category:
+    def _create_album(self, name, parent_id=None):
+        fields = {'name': name}
+        if parent_id is not None:
+            fields['parent'] = str(parent_id)
+        res = self._call('pwg.categories.add', fields)
+        if isinstance(res, dict) and res.get('id') not in (None, ''):
+            return str(res['id'])
+        for node in self._list_categories():
+            if _category_parent_id(node) != parent_id:
+                continue
+            if _album_key(node.get('name')) == _album_key(name):
+                return str(node['id'])
+        raise PiwigoError('Piwigo: не получен id созданного альбома.')
+
+    def _ensure_album(self, path, rows=None):
+        segments = _split_album_path(path)
+        if not segments:
+            raise PiwigoError('Piwigo: пустое имя альбома.')
+        if rows is None:
+            rows = self._list_categories()
+        parent = None
+        for segment in segments:
+            key = _album_key(segment)
+            found = None
+            for node in rows:
+                if node.get('id') is None:
+                    continue
+                if _category_parent_id(node) != parent:
+                    continue
+                if _album_key(node.get('name')) == key:
+                    found = str(node['id'])
+                    break
+            if found is None:
+                found = self._create_album(segment, parent)
+                rows.append({
+                    'id': found,
+                    'name': segment,
+                    'name_raw': segment,
+                    'id_uppercat': parent,
+                })
+            parent = found
+        return parent, rows
+
+    def fetch_albums(self, username, password, ensure_album=None):
+        self.login(username, password)
+        rows = self._list_categories()
+        if ensure_album:
+            _, rows = self._ensure_album(ensure_album, rows)
+        return _flatten_categories(rows)
+
+    def upload_from_url(self, url, filename, category, username, password,
+                        default_album=None, default_tags=()):
+        if not category and not default_album:
             raise PiwigoError('Не выбран альбом.')
         self.login(username, password)
         status = self._call('pwg.session.getStatus')
         token = status.get('pwg_token') if isinstance(status, dict) else None
         if not token:
             raise PiwigoError('Piwigo: не получен pwg_token.')
+        if not category:
+            category, _rows = self._ensure_album(default_album)
         data = self._download(url)
         fields = {'name': filename} if filename else {}
         fields['category'] = str(category)
+        tags = [str(tag) for tag in default_tags if str(tag)]
+        if tags:
+            fields['tags'] = ','.join(tags)
         mime = mimetypes.guess_type(filename or '')[0] \
             or 'application/octet-stream'
         res = self._call('pwg.images.addSimple', fields,
@@ -245,6 +335,14 @@ class Piwigo(Bot):
 
     def _make_session(self, host):
         return _PiwigoSession(host)
+
+    def _default_album(self):
+        from plugins import PIWIGO_DEFAULT_ALBUM
+        return str(PIWIGO_DEFAULT_ALBUM or '').strip()
+
+    def _default_tags(self):
+        from plugins import PIWIGO_DEFAULT_TAG
+        return _parse_tags(PIWIGO_DEFAULT_TAG)
 
     # --- helpers ------------------------------------------------------------
 
@@ -462,8 +560,10 @@ class Piwigo(Bot):
                          '(бот загружает изображения из ссылок в вашу '
                          'галерею Piwigo).', (('reg', 'reg'),))
         filename = _default_filename(first)
+        default_album = self._default_album()
         self.state[jid] = {'mode': 'menu', 'url': first, 'filename': filename,
-                           'album_id': None, 'album_name': None}
+                           'album_id': None,
+                           'album_name': default_album or None}
         return self._fmt_upload(self.state[jid])
 
     def _mode_menu(self, jid, st, body):
@@ -474,7 +574,7 @@ class Piwigo(Bot):
         if lowered in ('2', 'альбом', 'album'):
             return self._pick_album(jid, st)
         if lowered in ('3', 'save', 'сохранить'):
-            if not st.get('album_id'):
+            if not st.get('album_id') and not st.get('album_name'):
                 form = self._fmt_upload(st)
                 return Reply('Сначала выберите альбом (пункт 2), чтобы '
                              'изображение попало в галерею.\n' + form,
@@ -514,7 +614,8 @@ class Piwigo(Bot):
         async def load():
             form = self._fmt_upload(st)
             try:
-                cats = await asyncio.to_thread(session.fetch_albums, user, pw)
+                cats = await asyncio.to_thread(
+                    session.fetch_albums, user, pw, self._default_album())
             except Exception as exc:
                 return Reply('Ошибка получения списка альбомов: %s\n%s'
                              % (self._err(exc), form), form.responses)
@@ -555,7 +656,9 @@ class Piwigo(Bot):
             try:
                 image_id, link = await asyncio.to_thread(
                     session.upload_from_url, st['url'], st['filename'],
-                    st.get('album_id'), user, pw)
+                    st.get('album_id'), user, pw,
+                    default_album=self._default_album(),
+                    default_tags=self._default_tags())
             except Exception as exc:
                 st['mode'] = 'menu'
                 form = self._fmt_upload(st)

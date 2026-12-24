@@ -1549,33 +1549,62 @@ CREATE TABLE IF NOT EXISTS accounts (
 1. Имя файла по умолчанию — `_default_filename(url)`: `basename` пути URL,
    `unquote`, затем `_clean_filename`.
 2. Меню: `1. Имя файла`, `2. Альбом`, `3. Сохранить`, `0. Отмена`.
-   Альбом обязателен: без выбранного альбома `3. Сохранить` не запускает
-   загрузку, а возвращает подсказку выбрать альбом и меню (иначе Piwigo создал
-   бы фото без категории).
+   Альбом обязателен: без выбранного/default альбома `3. Сохранить` не
+   запускает загрузку, а возвращает подсказку выбрать альбом и меню (иначе
+   Piwigo создал бы фото без категории). Если в `[piwigo]` задан
+   `DefaultAlbum`, он сразу подставляется в `album_name` (поле `Альбом`),
+   так что можно сохранять без ручного выбора; выбор через `2. Альбом`
+   переопределяет default.
    - `_clean_filename` схлопывает пробелы, заменяет управляющие и
      `" < > | : * ?` на `_`, отбрасывает каталоги и ограничивает длину
      (`MAX_NAME_LEN = 180`, сохраняя расширение).
-   - `2` — `pwg.categories.getList` (`recursive=1`, `full_name=1`), плоский
-     список `_flatten_categories` с отступами по глубине; пустой список —
-     сообщение и возврат в меню.
-   - `3` — `_PiwigoSession.upload_from_url`:
+   - `2` — `session.fetch_albums(user, pw, ensure_album=DefaultAlbum)`:
+     `pwg.categories.getList` (`recursive=1`, без `full_name`), при заданном
+     default сначала `_ensure_album` (создаёт отсутствующие уровни), затем
+     плоский список `_flatten_categories`; пустой список — сообщение и
+     возврат в меню.
+   - `3` — `_PiwigoSession.upload_from_url(..., default_album, default_tags)`:
+     - если `category` пуст и `default_album` пуст → `PiwigoError`;
      - `pwg.session.login`;
      - `pwg.session.getStatus` → `pwg_token` (нужен для `uploadCompleted`);
+     - если `category` пуст — `_ensure_album(default_album)`;
      - скачивание URL (`_download`, `DOWNLOAD_TIMEOUT = 60`);
      - `pwg.images.addSimple` (`UPLOAD_TIMEOUT = 120`) multipart-запросом:
-       текстовые поля + бинарные данные файла (`_multipart`, с CRLF и
-       закрывающим boundary);
+       текстовые поля (`name`, `category`, `tags` при default-тегах) +
+       бинарные данные файла (`_multipart`, с CRLF и закрывающим boundary);
      - `pwg.images.uploadCompleted` (`UPLOAD_TIMEOUT = 120`) с
-       `image_id`, `category_id`, `pwg_token` — сразу применяет загрузку и
-       опустошает lounge Piwigo (по умолчанию `lounge_activate_threshold = 1`;
-       без этого фото лежит в lounge до `lounge_max_duration = 300` с, в
-       галерее не видно, а `picture.php` отвечает `access_denied`).
-     - Ответ `addSimple` содержит `image_id`/`url`; при отсутствии `url`
+       `image_id`, итоговым `category_id`, `pwg_token` — сразу применяет
+       загрузку и опустошает lounge Piwigo (по умолчанию
+       `lounge_activate_threshold = 1`; без этого фото лежит в lounge до
+       `lounge_max_duration = 300` с, в галерее не видно, а `picture.php`
+       отвечает `access_denied`);
+     - ответ `addSimple` содержит `image_id`/`url`; при отсутствии `url`
        формируется `<host>/picture.php?id=<image_id>`.
+
+### Дефолтный альбом и теги (`[piwigo]`)
+
+- `DefaultAlbum` — путь через `/` (`Gallery / Bot Uploads`).
+  `_ensure_album` делит путь на сегменты, ищет дочерние альбомы по
+  `id_uppercat`/`uppercats` (имя сравнивается без учёта регистра и лишних
+  пробелов), а отсутствующие сегменты создаёт через `pwg.categories.add`
+  (`name`, для вложенных — `parent`; `id` берётся из ответа). Созданные
+  сегменты добавляются в локальный список, поэтому сразу видны в меню
+  альбомов. `pwg.categories.add` доступен администратору (как и `addSimple`),
+  без `pwg_token` Piwigo очищает HTML в имени; видимость/статус — по
+  дефолтным настройкам Piwigo.
+- `DefaultTag` — список тегов через запятую; у каждого элемента обрезаются
+  пробелы и ведущие `#`, пустые отбрасываются, дубликаты без учёта регистра
+  схлопываются (`_parse_tags`). Нормализованный список передаётся в
+  `pwg.images.addSimple` полем `tags` через запятую. Piwigo сам создаёт
+  отсутствующие теги (`tag_id_from_tag_name`) и привязывает их к фото; теги
+  применяются ко всем загрузкам независимо от выбранного альбома.
+- Значения читаются из `config.ini` при старте; пустые = поведение без
+  default-альбома/тегов.
+
 3. Сетевые операции выполняются в `asyncio.to_thread`, `_make_session(host)`
    создаёт `_PiwigoSession` (cookie-jar, `User-Agent`). Защита на уровне
-   сессии: `upload_from_url` без `category`/`image_id`/`pwg_token` поднимает
-   `PiwigoError`.
+   сессии: `upload_from_url` без `category`/дефолтного альбома, без
+   `image_id`/`pwg_token` поднимает `PiwigoError`.
 4. Ошибки оборачиваются в `PiwigoError` и возвращаются текстом
    (`Ошибка загрузки: ...`); при неудаче состояние возвращается в меню.
 
@@ -1608,9 +1637,20 @@ Password = changeme             ; компонентный пароль
 Timezone = 0
 ; Длина первой строки, используемой для автозаголовка (по умолчанию 20).
 TitleDefaultLength = 20
+
+[piwigo]
+; Альбом по умолчанию для загружаемых фото; "/" разделяет вложенные альбомы.
+; Отсутствующие альбомы создаются автоматически.
+DefaultAlbum =
+; Теги по умолчанию через запятую (ведущий "#" допускается).
+; Отсутствующие теги создаются автоматически.
+DefaultTag =
 ```
 
-`[settings]` необязателен. Настройки применяются при старте `main()`.
+`[settings]` и `[piwigo]` необязательны. `load_config()` читает
+`DefaultAlbum`/`DefaultTag` в `piwigo_default_album`/`piwigo_default_tag`
+(`raw=True`, чтобы `%` в тегах не ломал интерполяцию), а `main()` до создания
+`Toolbox` выставляет `plugins.PIWIGO_DEFAULT_ALBUM`/`PIWIGO_DEFAULT_TAG`.
 
 ---
 
@@ -1645,6 +1685,10 @@ TitleDefaultLength = 20
     непересечение), наборов `HELP_BOLD` и `markup` в `help_reply`, отсутствия
     разметки у usage-ботов, disco-фичи и прикрепления `<markup/>` с
     валидацией границ ядром;
+  - Piwigo default-альбом/теги — чтение `[piwigo]` (включая отсутствие
+    секции и `%`), `_parse_tags`, поиск существующего пути, создание
+    вложенных уровней, `fetch_albums` с ensure, передача default-тегов в
+    `addSimple`, меню с предвыбранным default-альбомом;
   - `_fake_iq(iqtype, ns, to=None)` — строит слэк IQ для проверки
     version/uptime/vCard.
 - В конце: если `FAILED` — вывод списка и `sys.exit(1)`, иначе

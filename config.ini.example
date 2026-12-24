@@ -9,3 +9,11 @@ Password = changeme
 Timezone = 0
 ; Length of first line used for auto-generated title (default 20).
 TitleDefaultLength = 20
+
+[piwigo]
+; Default album for uploaded photos; "/" separates nested albums.
+; Missing albums are created automatically.
+DefaultAlbum =
+; Default tags for uploaded photos, comma-separated (leading "#" allowed).
+; Missing tags are created automatically.
+DefaultTag =

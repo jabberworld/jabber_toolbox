@@ -25,6 +25,10 @@ TZ_OFFSET = 0
 # Length of first line used for auto-generated title, set from config.ini.
 TITLE_DEFAULT_LEN = 20
 
+# Piwigo upload defaults, set from config.ini [piwigo].
+PIWIGO_DEFAULT_ALBUM = ''
+PIWIGO_DEFAULT_TAG = ''
+
 # XEP-0439 Quick Response namespace.
 QUICK_RESPONSE_NS = 'urn:xmpp:tmp:quick-response'
 

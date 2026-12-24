@@ -469,7 +469,8 @@ async def main():
 
     # --- piwigo plugin -------------------------------------------------------
     from plugins.piwigo import (Piwigo, PiwigoError, _default_filename,
-                                _clean_filename, _multipart, _PiwigoSession)
+                                _clean_filename, _multipart, _parse_tags,
+                                _PiwigoSession)
     pw = Piwigo()
     pw_jid = 'piwigo@example.com'
     pw_ctx = {'from': slixmpp.JID(pw_jid + '/res')}
@@ -486,15 +487,21 @@ async def main():
             self.base = host
             self.fail_login = fail_login
             self.logins = []
+            self.last_ensure_album = None
+            self.last_upload = None
         def login(self, user, pw_pass):
             self.logins.append(user)
             if self.fail_login:
                 from plugins.piwigo import PiwigoError
                 raise PiwigoError('invalid credentials')
-        def fetch_albums(self, user, pw_pass):
+        def fetch_albums(self, user, pw_pass, ensure_album=None):
+            self.last_ensure_album = ensure_album
             return [('1', 'Travel', 0), ('2', 'Travel / France', 1),
                     ('3', 'Home', 0)]
-        def upload_from_url(self, url, filename, category, user, pw_pass):
+        def upload_from_url(self, url, filename, category, user, pw_pass,
+                            default_album=None, default_tags=()):
+            self.last_upload = (url, filename, category, user, pw_pass,
+                                default_album, list(default_tags))
             if self.fail_login:
                 from plugins.piwigo import PiwigoError
                 raise PiwigoError('invalid credentials')
@@ -508,6 +515,39 @@ async def main():
     check('piwigo clean filename strips path/specials',
           _clean_filename('../a:b?"<c>.png') == 'a_b___c_.png'
           and _clean_filename('') == '' and _clean_filename('  ') == '')
+    check('piwigo default tags parsed with # and case dedup',
+          _parse_tags(' #photo, bot , , PHOTO ') == ['photo', 'bot'],
+          _parse_tags(' #photo, bot , , PHOTO '))
+
+    import tempfile
+    def _cfg_file(text):
+        with tempfile.NamedTemporaryFile('w', suffix='.ini',
+                                         delete=False) as fh:
+            fh.write(text)
+            return fh.name
+
+    cfg_with = _cfg_file(
+        '[server]\nJID=service2.example.com\nHost=127.0.0.1\n'
+        'Port=5275\nPassword=x\n[piwigo]\n'
+        'DefaultAlbum = Gallery / Bot Uploads\n'
+        'DefaultTag = #photo, bot, 100%\n')
+    cfg_without = _cfg_file(
+        '[server]\nJID=service2.example.com\nHost=127.0.0.1\n'
+        'Port=5275\nPassword=x\n')
+    try:
+        from toolbox import load_config
+        cfg_w = load_config(cfg_with)
+        cfg_o = load_config(cfg_without)
+        check('config [piwigo] defaults loaded with raw %',
+              cfg_w['piwigo_default_album'] == 'Gallery / Bot Uploads'
+              and cfg_w['piwigo_default_tag'] == '#photo, bot, 100%',
+              cfg_w)
+        check('config [piwigo] section is optional',
+              cfg_o['piwigo_default_album'] == ''
+              and cfg_o['piwigo_default_tag'] == '', cfg_o)
+    finally:
+        os.unlink(cfg_with)
+        os.unlink(cfg_without)
 
     payload = b'\x89PNG\r\n\x1a\n\x00\xff\xfe-binary-data'
     body, ctype = _multipart(
@@ -616,6 +656,88 @@ async def main():
     check('piwigo session upload rejects missing album',
           'альбом' in no_album.lower() and len(calls) == before_bad,
           no_album)
+
+    def _album_session(rows, created_ids=()):
+        s = _PiwigoSession('https://gallery.example')
+        log = []
+        ids = list(created_ids)
+        data_rows = list(rows)
+        s.login = lambda user, pw: log.append(('login', (user, pw)))
+        def _dl(url):
+            log.append(('download', url))
+            return b'DATA'
+        s._download = _dl
+        def call(method, fields=None, files=None, timeout=None):
+            flds = dict(fields or {})
+            log.append((method, flds))
+            if method == 'pwg.session.getStatus':
+                return {'pwg_token': 'TOK'}
+            if method == 'pwg.categories.getList':
+                return {'categories': list(data_rows)}
+            if method == 'pwg.categories.add':
+                new_id = ids.pop(0) if ids else str(200 + len(log))
+                data_rows.append({
+                    'id': new_id, 'name': flds['name'],
+                    'id_uppercat': flds.get('parent')})
+                return {'id': new_id}
+            if method == 'pwg.images.addSimple':
+                return {'image_id': 77,
+                        'url': 'https://gallery.example/p?id=77'}
+            if method == 'pwg.images.uploadCompleted':
+                return {}
+            return {}
+        s._call = call
+        return s, log, data_rows
+
+    rows_existing = [
+        {'id': 1, 'name': 'Gallery', 'id_uppercat': None},
+        {'id': 2, 'name': 'Bot Uploads', 'id_uppercat': 1},
+        {'id': 3, 'name': 'Other', 'id_uppercat': None},
+    ]
+    s_ok, log_ok, _ = _album_session(rows_existing)
+    image_id_ok, link_ok = s_ok.upload_from_url(
+        'https://up.example.com/x.jpg', 'x.jpg', None, 'admin', 'secret',
+        default_album=' gallery /  bot uploads ',
+        default_tags=['photo', 'bot'])
+    add_ok = [f for m, f in log_ok if m == 'pwg.images.addSimple'][0]
+    done_ok = [f for m, f in log_ok if m == 'pwg.images.uploadCompleted'][0]
+    check('piwigo default album path finds existing album',
+          [m for m, _ in log_ok] ==
+          ['login', 'pwg.session.getStatus', 'pwg.categories.getList',
+           'download', 'pwg.images.addSimple',
+           'pwg.images.uploadCompleted']
+          and add_ok.get('category') == '2'
+          and add_ok.get('tags') == 'photo,bot'
+          and done_ok.get('category_id') == '2'
+          and image_id_ok == 77 and link_ok.endswith('id=77'),
+          (log_ok, link_ok))
+
+    s_new, log_new, _ = _album_session(
+        [{'id': 1, 'name': 'Gallery', 'id_uppercat': None}], ['5', '6'])
+    s_new.upload_from_url(
+        'https://up.example.com/x.jpg', 'x.jpg', None, 'admin', 'secret',
+        default_album='Gallery / New / Sub', default_tags=['only'])
+    creates = [f for m, f in log_new if m == 'pwg.categories.add']
+    add_new = [f for m, f in log_new if m == 'pwg.images.addSimple'][0]
+    done_new = [f for m, f in log_new if m == 'pwg.images.uploadCompleted'][0]
+    check('piwigo missing album path creates nested levels',
+          creates == [{'name': 'New', 'parent': '1'},
+                      {'name': 'Sub', 'parent': '5'}]
+          and add_new.get('category') == '6'
+          and add_new.get('tags') == 'only'
+          and done_new.get('category_id') == '6',
+          (creates, add_new, done_new))
+
+    s_fetch, log_fetch, _ = _album_session(
+        [{'id': 1, 'name': 'Gallery', 'id_uppercat': None}], ['9'])
+    albums = s_fetch.fetch_albums('admin', 'secret', 'Gallery / Missing')
+    create_fetch = [f for m, f in log_fetch if m == 'pwg.categories.add']
+    check('piwigo fetch_albums ensures default album exists',
+          create_fetch == [{'name': 'Missing', 'parent': '1'}]
+          and ('9', 'Missing', 0) in albums
+          and any(cid == '1' and label == 'Gallery'
+                  for cid, label, _ in albums),
+          (create_fetch, albums))
 
     out = await pw.handle('help', pw_ctx)
     check('piwigo help shows reg before registration',
@@ -737,6 +859,39 @@ async def main():
           'Ошибка загрузки' in out
           and pw.state[pw_jid]['mode'] == 'menu', out)
     await pw.handle('0', pw_ctx)
+
+    old_album = plugins_mod.PIWIGO_DEFAULT_ALBUM
+    old_tag = plugins_mod.PIWIGO_DEFAULT_TAG
+    fake = _FakePiwigo('https://gallery.example.com')
+    pw._make_session = lambda host: fake
+    plugins_mod.PIWIGO_DEFAULT_ALBUM = 'Gallery / Bot Uploads'
+    plugins_mod.PIWIGO_DEFAULT_TAG = '#photo, bot'
+    try:
+        out = await pw.handle('https://up.example.com/f/default.jpg', pw_ctx)
+        check('piwigo default album shown in upload menu',
+              'Gallery / Bot Uploads' in out and 'Сохранить' in out, out)
+        out = await pw.handle('3', pw_ctx)
+        check('piwigo default album allows save and passes defaults',
+              'picture.php?id=42' in out
+              and pw_jid not in pw.state
+              and fake.last_upload is not None
+              and fake.last_upload[2] is None
+              and fake.last_upload[5] == 'Gallery / Bot Uploads'
+              and fake.last_upload[6] == ['photo', 'bot'],
+              (out, fake.last_upload))
+        out = await pw.handle('https://up.example.com/f/default2.jpg',
+                              pw_ctx)
+        await pw.handle('2', pw_ctx)
+        check('piwigo album menu ensures default album in session',
+              fake.last_ensure_album == 'Gallery / Bot Uploads',
+              fake.last_ensure_album)
+        await pw.handle('0', pw_ctx)
+        await pw.handle('0', pw_ctx)
+    finally:
+        plugins_mod.PIWIGO_DEFAULT_ALBUM = old_album
+        plugins_mod.PIWIGO_DEFAULT_TAG = old_tag
+        pw._make_session = lambda host: _FakePiwigo(host)
+        pw.state.clear()
 
     out = await pw.handle('unreg', pw_ctx)
     check('piwigo unreg asks confirmation', 'Удалить учётную запись' in out,

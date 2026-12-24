@@ -577,15 +577,24 @@ def load_config(path):
     if not parser.read(path):
         raise SystemExit('Cannot read config file: %s' % path)
     section = parser['server']
-    settings = parser['settings'] if 'settings' in parser else {}
+    settings = parser['settings'] if 'settings' in parser else None
+    piwigo = parser['piwigo'] if 'piwigo' in parser else None
     return {
         'jid': section.get('jid'),
         'host': section.get('host'),
         'port': section.getint('port'),
         'secret': section.get('password'),
-        'timezone': settings.getint('timezone', fallback=0),
+        'timezone': settings.getint('timezone', fallback=0)
+                    if settings is not None else 0,
         'title_default_length': settings.getint('titledefaultlength',
-                                               fallback=20),
+                                               fallback=20)
+                                if settings is not None else 20,
+        'piwigo_default_album': piwigo.get('defaultalbum', fallback='',
+                                           raw=True).strip()
+                                if piwigo is not None else '',
+        'piwigo_default_tag': piwigo.get('defaulttag', fallback='',
+                                         raw=True).strip()
+                              if piwigo is not None else '',
     }
 
 
@@ -600,6 +609,8 @@ def main():
     cfg = load_config(os.path.join(BASE_DIR, 'config.ini'))
     plugins_mod.TZ_OFFSET = cfg['timezone']
     plugins_mod.TITLE_DEFAULT_LEN = cfg['title_default_length']
+    plugins_mod.PIWIGO_DEFAULT_ALBUM = cfg['piwigo_default_album']
+    plugins_mod.PIWIGO_DEFAULT_TAG = cfg['piwigo_default_tag']
     xmpp = Toolbox(jid=cfg['jid'], secret=cfg['secret'],
                    host=cfg['host'], port=cfg['port'])
 
