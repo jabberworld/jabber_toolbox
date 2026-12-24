@@ -670,8 +670,8 @@ DESCRIPTION = 'ICMP ping. Send me a hostname or IP address.'
 HELP = ('Ping bot.\n'
         'Usage: <host|IP>\n'
         'Options:\n'
-        '  -4    force IPv4\n'
-        '  -6    force IPv6\n'
+        '  -4 - force IPv4\n'
+        '  -6 - force IPv6\n'
         'Example:\n'
         '  linuxoid.in')
 ```
@@ -701,8 +701,8 @@ DESCRIPTION = 'TCP/UDP port availability checker.'
 HELP = ('Port checker bot.\n'
         'Usage: [-6] [-u] <host|IP> <port>\n'
         'Options:\n'
-        '  -6    check via IPv6\n'
-        '  -u    use UDP instead of TCP\n'
+        '  -6 - check via IPv6\n'
+        '  -u - use UDP instead of TCP\n'
         'Examples:\n'
         '  example.com 443\n'
         '  -6 example.com 25\n'
@@ -844,8 +844,8 @@ DESCRIPTION = ('URL shortener. Send a link to shorten it or send '
                '"conf" to choose a shortening engine.')
 HELP = ('Shorty bot - link shortener.\n'
         'Commands:\n'
-        '  <link>      shorten the link\n'
-        '  conf        list available engines and select one\n'
+        '  <link> - shorten the link\n'
+        '  conf - list available engines and select one\n'
         'Default engine: u.to.\n'
         'Example:\n'
         '  https://example.com/very/long/link')
@@ -1043,11 +1043,11 @@ DESCRIPTION = ('Personal notes. Send any text to save it as a note, '
 HELP = ('Note bot - личные заметки.\n'
         'Отправьте любой текст - он будет сохранён как ваша заметка.\n'
         'Команды:\n'
-        '  list      список заметок (новые сверху)\n'
-        '  srch <текст>  поиск по заголовкам и содержимому\n'
-        '  <номер>   открыть заметку\n'
+        '  list - список заметок (новые сверху)\n'
+        '  srch <текст> - поиск по заголовкам и содержимому\n'
+        '  <номер> - открыть заметку\n'
         '  в открытой заметке: 1|title, 2|add, 3|del, 4|old, 0 - выход\n'
-        '  help / ?  эта справка\n'
+        '  help / ? - эта справка\n'
         'Срок хранения задаётся через old; по умолчанию заметка хранится '
         'бессрочно.')
 ```
@@ -1223,11 +1223,11 @@ DESCRIPTION = ('Timed reminders. Send any text to save it as a '
 HELP = ('Reminder bot - напоминания.\n'
         'Отправьте текст - он будет сохранён как напоминание.\n'
         'Команды:\n'
-        '  list      активные напоминания (ближайшие первые)\n'
-        '  arch   доставленные напоминания\n'
-        '  srch <текст>  поиск по заголовкам и тексту\n'
-        '  <номер>   открыть напоминание\n'
-        '  help / ?  эта справка\n'
+        '  list - активные напоминания (ближайшие первые)\n'
+        '  arch - доставленные напоминания\n'
+        '  srch <текст> - поиск по заголовкам и тексту\n'
+        '  <номер> - открыть напоминание\n'
+        '  help / ? - эта справка\n'
         'По умолчанию напоминание через 1 час, хранится 7 дней.')
 ```
 
@@ -1512,8 +1512,8 @@ DESCRIPTION = ('Загрузка изображений в галерею Piwigo
 HELP = ('Piwigo bot - загрузка изображений в галерею Piwigo.\n'
         'Отправьте ссылку на изображение ...\n'
         'Команды:\n'
-        '  reg       зарегистрировать учётную запись Piwigo\n'
-        '  help / ?  эта справка')
+        '  reg - зарегистрировать учётную запись Piwigo\n'
+        '  help / ? - эта справка')
 ```
 
 ### Хранилище

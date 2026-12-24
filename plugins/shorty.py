@@ -81,8 +81,8 @@ class Shorty(Bot):
                    '"conf" to choose a shortening engine.')
     HELP = ('Shorty bot - link shortener.\n'
             'Commands:\n'
-            '  <link>      shorten the link\n'
-            '  conf        list available engines and select one\n'
+            '  <link> - shorten the link\n'
+            '  conf - list available engines and select one\n'
             'Default engine: %s.\n'
             'Example:\n'
             '  https://example.com/very/long/link' % DEFAULT_ENGINE)

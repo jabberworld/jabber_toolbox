@@ -11,8 +11,8 @@ class Ping(Bot):
     HELP = ('Ping bot.\n'
             'Usage: <host|IP>\n'
             'Options:\n'
-            '  -4    force IPv4\n'
-            '  -6    force IPv6\n'
+            '  -4 - force IPv4\n'
+            '  -6 - force IPv6\n'
             'Example:\n'
             '  linuxoid.in')
 

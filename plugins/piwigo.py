@@ -317,8 +317,8 @@ class Piwigo(Bot):
             'Отправьте ссылку на изображение (например, файл, '
             'переданный jabber-клиентом через HTTP Upload).\n'
             'Команды:\n'
-            '  reg       зарегистрировать учётную запись Piwigo\n'
-            '  help / ?  эта справка')
+            '  reg - зарегистрировать учётную запись Piwigo\n'
+            '  help / ? - эта справка')
 
     def __init__(self):
         super().__init__()
@@ -353,10 +353,10 @@ class Piwigo(Bot):
 
     def _help(self, jid):
         if self._account(jid) is not None:
-            reg_line = '  unreg     удалить учётную запись Piwigo\n'
+            reg_line = '  unreg - удалить учётную запись Piwigo\n'
             responses = (('unreg', 'unreg'), ('help', 'help'))
         else:
-            reg_line = '  reg       зарегистрировать учётную запись Piwigo\n'
+            reg_line = '  reg - зарегистрировать учётную запись Piwigo\n'
             responses = (('reg', 'reg'), ('help', 'help'))
         text = ('Piwigo bot - загрузка изображений в галерею Piwigo.\n'
                 'Отправьте ссылку на изображение (например, файл, '
@@ -364,7 +364,7 @@ class Piwigo(Bot):
                 'предложит имя файла и альбом и загрузит картинку.\n'
                 'Команды:\n'
                 '%s'
-                '  help / ?  эта справка' % reg_line)
+                '  help / ? - эта справка' % reg_line)
         return Reply(text, responses, bold_spans(text, self.HELP_BOLD))
 
     def help_reply(self, jid):

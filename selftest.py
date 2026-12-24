@@ -1124,6 +1124,36 @@ async def main():
           getattr(ping_help, 'markup', None) is None
           and '-4' in ping_help, ping_help[:80])
 
+    check('note/reminder help commands separated with dash',
+          '  list - список заметок' in nb.HELP
+          and '  srch <текст> - поиск' in nb.HELP
+          and '  <номер> - открыть заметку' in nb.HELP
+          and '  help / ? - эта справка' in nb.HELP
+          and '  list - активные напоминания' in rb.HELP
+          and '  arch - доставленные напоминания' in rb.HELP
+          and '  srch <текст> - поиск' in rb.HELP
+          and '  <номер> - открыть напоминание' in rb.HELP
+          and '  help / ? - эта справка' in rb.HELP,
+          (nb.HELP, rb.HELP))
+    port_help = xmpp.bots['port'].HELP
+    check('shorty/ping/port help commands separated with dash',
+          '  <link> - shorten the link' in sb.HELP
+          and '  conf - list available engines' in sb.HELP
+          and '  -4 - force IPv4' in ping_help
+          and '  -6 - force IPv6' in ping_help
+          and '  -6 - check via IPv6' in port_help
+          and '  -u - use UDP instead of TCP' in port_help,
+          (sb.HELP, ping_help, port_help))
+    check('piwigo help commands separated with dash',
+          '  reg - зарегистрировать учётную запись Piwigo' in str(reg_help)
+          and '  help / ? - эта справка' in str(reg_help)
+          and '  unreg - удалить учётную запись Piwigo'
+              in str(unreg_help)
+          and '  help / ? - эта справка' in str(unreg_help)
+          and '  reg - зарегистрировать учётную запись Piwigo'
+              in pw.HELP,
+          (str(reg_help), str(unreg_help)))
+
     # --- ad-hoc commands ---------------------------------------------------
     sent = []
     xmpp._request_subscription = lambda bot, user: sent.append(
